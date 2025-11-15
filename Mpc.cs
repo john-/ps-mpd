@@ -7,23 +7,40 @@ using System.Text;
 internal struct MpdOptions {
 	internal IPEndPoint Endpoint;
 	internal string Password;
+	internal string Partition;
 
 	public MpdOptions() {
 		this.Endpoint = new(IPAddress.Loopback, 6600);
 		this.Password = "";
+		this.Partition = null;
 	}
 
 	internal MpdOptions(IPAddress ip, ushort port = 6600) {
 		this.Endpoint = new(ip, port);
 		this.Password = "";
+		this.Partition = null;
 	}
 
 	internal Mpc Connect(CancellationToken cancel) {
-		return Mpc.Connect(this.Endpoint, this.Password, cancel);
+		var mpc = Mpc.Connect(this.Endpoint, this.Password, cancel);
+		if (!string.IsNullOrEmpty(this.Partition)) {
+			mpc.ExecuteAsync($"partition {this.Partition}", cancel).AsTask().Wait();
+		}
+		return mpc;
 	}
 
 	internal ValueTask<Mpc> ConnectAsync(CancellationToken cancel) {
-		return Mpc.ConnectAsync(this.Endpoint, this.Password, cancel);
+		var endpoint = this.Endpoint;
+		var password = this.Password;
+		var partition = this.Partition;
+		return ConnectAsyncImpl(cancel);
+		async ValueTask<Mpc> ConnectAsyncImpl(CancellationToken ct) {
+			var mpc = await Mpc.ConnectAsync(endpoint, password, ct);
+			if (!string.IsNullOrEmpty(partition)) {
+				await mpc.ExecuteAsync($"partition {partition}", ct);
+			}
+			return mpc;
+		}
 	}
 }
 
@@ -46,6 +63,7 @@ public struct MpdStatus {
 	public double? MixRampDB;
 	public ReplayGain? ReplayGain;
 	public uint CrossFade;
+	public string Partition;
 #nullable disable
 
 	public MpdStatus() {
@@ -118,6 +136,9 @@ public struct MpdStatus {
 				if (uint.TryParse(val, out cf)) {
 					this.CrossFade = cf;
 				}
+				break;
+			case "partition":
+				this.Partition = val;
 				break;
 
 			default: break;
@@ -316,6 +337,7 @@ internal class MpcContext: IDisposable {
 	static byte[] CURRENTSONG = [99, 117, 114, 114, 101, 110, 116, 115, 111, 110, 103]; // currentsong
 	static byte[] GETVOL = [103, 101, 116, 118, 111, 108]; // getvol
 	static byte[] LISTALLINFO = [108, 105, 115, 116, 97, 108, 108, 105, 110, 102, 111]; // listallinfo
+	static byte[] LISTPARTITIONS = [108, 105, 115, 116, 112, 97, 114, 116, 105, 116, 105, 111, 110, 115]; // listpartitions
 	static byte[] NEXT = [110, 101, 120, 116]; // next
 	static byte[] OUTPUTS = [111, 117, 116, 112, 117, 116, 115]; // outputs
 	static byte[] PAUSE = [112, 97, 117, 115, 101, 32, 49]; // pause 1
@@ -341,6 +363,7 @@ internal class MpcContext: IDisposable {
 
 	private void execute(byte[] cmd) => this.mpc.ExecuteAsync(cmd, this.cancel).AsTask().Wait();
 	private void execute(string cmd) => this.mpc.ExecuteAsync(cmd, this.cancel).AsTask().Wait();
+
 	private void executeMany<I>(I commands) where I : IEnumerable<string> => this.mpc.ExecuteManyAsync(commands, this.cancel).AsTask().Wait();
 
 	private IEnumerable<(string key, string val)> runIter(byte[] cmd) => this.mpc.RunIter(cmd, this.cancel).ToBlockingEnumerable();
@@ -514,6 +537,7 @@ internal class MpcContext: IDisposable {
 	public void SetMixRamp(double db) => this.execute($"mixrampdb {db:0.00}");
 	public void SetCrossFade(uint crossfade) => this.execute($"crossfade {crossfade}");
 
+
 	// Mount and device commands
 	public void Mount(string path, string uri) => this.execute($"mount {Mpc.EncodeValue(path)} {Mpc.EncodeValue(uri)}");
 	public void Unmount(string path) => this.execute($"unmount {Mpc.EncodeValue(path)}");
@@ -560,4 +584,17 @@ internal class MpcContext: IDisposable {
 	}
 
 	public void MoveOutput(string name) => this.execute($"moveoutput {Mpc.EncodeValue(name)}");
+
+	public void NewPartition(string name) => this.execute($"newpartition {Mpc.EncodeValue(name)}");
+	public void DeletePartition(string name) => this.execute($"delpartition {Mpc.EncodeValue(name)}");
+
+	public List<string> ListPartitions() {
+		var partitions = new List<string>();
+		foreach (var (key, val) in this.run(LISTPARTITIONS)) {
+			if (key == "partition") {
+				partitions.Add(val);
+			}
+		}
+		return partitions;
+	}
 }

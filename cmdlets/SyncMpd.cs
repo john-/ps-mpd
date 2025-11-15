@@ -14,6 +14,8 @@ public class SyncMpd: MpdCmdlet {
 	public ushort MpdPort { get; set; } = 6600;
 	[Parameter(HelpMessage = "The password to use while connecting to the MPD server")]
 	public string MpdPassword { get; set; } = "";
+	[Parameter(HelpMessage = "The MPD partition name")]
+	public string Partition { get; set; } = null;
 	protected override void ProcessRecord() {
 		var m3uFiles = new List<FileInfo>();
 		if (!string.IsNullOrEmpty(this.PlaylistsDir)) {
@@ -33,7 +35,7 @@ public class SyncMpd: MpdCmdlet {
 		if (dnsEntry.AddressList.Length == 0) {
 			throw new Exception($"Can't resolve host name {this.MpdHost}");
 		}
-		var mpdOpts = new MpdOptions(dnsEntry.AddressList[0], this.MpdPort) { Password = this.MpdPassword };
+		var mpdOpts = new MpdOptions(dnsEntry.AddressList[0], this.MpdPort) { Password = this.MpdPassword, Partition = this.Partition };
 		if (this.Async) {
 			WriteObject(Mpd.BackgroundSync(mpdOpts, m3uFiles, this.Cts));
 			return;
